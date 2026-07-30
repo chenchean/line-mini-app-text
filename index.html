@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LINE SSO + Excel & 影片控制台</title>
+  
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; background-color: #f9f9f9; }
+
+    /* 預設隱藏主要內容 */
+    #main-content { display: none; }
+
+    /* 倒數動畫遮罩 */
+    #countdown-overlay {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: linear-gradient(135deg, #06C755 0%, #00B900 100%);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+      text-align: center;
+    }
+
+    .status-badge {
+      background: rgba(0, 0, 0, 0.2);
+      padding: 6px 16px;
+      border-radius: 20px;
+      font-size: 16px;
+      margin-bottom: 15px;
+      display: inline-block;
+    }
+
+    /* 數字跳動動畫 */
+    .timer-number {
+      font-size: 80px;
+      font-weight: bold;
+      margin: 10px 0;
+      animation: pulse 1s infinite alternate;
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      100% { transform: scale(1.2); }
+    }
+
+    /* 簡單進度條 */
+    .progress-bar {
+      width: 200px;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.3);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 15px;
+    }
+
+    .progress-fill {
+      width: 100%;
+      height: 100%;
+      background: white;
+      transition: width 1s linear;
+    }
+
+    /* 一般頁面樣式 */
+    .card { background: white; border: 1px solid #e0e0e0; padding: 20px; margin-bottom: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+    .input-group { margin-bottom: 12px; }
+    label { display: inline-block; width: 90px; font-weight: bold; }
+    iframe { border: 1px solid #ccc; margin-top: 10px; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+    th, td { border: 1px solid #e0e0e0; padding: 10px; text-align: left; }
+    th { background-color: #f4f4f4; }
+    button { padding: 10px 20px; background-color: #06C755; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 15px; font-weight: bold; }
+    button:hover { background-color: #05b34c; }
+  </style>
+</head>
+<body>
+
+  <div id="countdown-overlay">
+    <div class="status-badge">⚠️ 尚未登入</div>
+    <h2 style="margin: 0;">即將前往 LINE 安全登入</h2>
+    <div class="timer-number" id="countdown-num">3</div>
+    <p style="margin: 0;">請準備好你的 LINE 帳號... 🚀</p>
+    <div class="progress-bar">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+  </div>
+
+  <div id="main-content">
+    <h1>🚀 個人專屬控制台</h1>
+    
+    <div id="user-info" class="card">
+      <p>歡迎登入：<strong id="user-name">-</strong></p>
+      <p>LINE User ID：<span id="user-id">-</span></p>
+      <button onclick="liff.logout(); location.reload();" style="background-color: #888;">切換帳號 (登出)</button>
+    </div>
+
+    <div class="card">
+      <h2>🎬 1. 嵌入影片設定</h2>
+      <div class="input-group">
+        <label for="video-url">影片網址：</label>
+        <input type="text" id="video-url" placeholder="https://www.youtube.com/embed/..." style="width: 320px; padding: 5px;">
+      </div>
+      <div class="input-group">
+        <label for="video-w">寬度 (px)：</label>
+        <input type="number" id="video-w" value="560" style="padding: 5px;">
+        <label for="video-h">高度 (px)：</label>
+        <input type="number" id="video-h" value="315" style="padding: 5px;">
+        <button onclick="applyVideoSettings()">套用預覽</button>
+      </div>
+      <div id="video-container">
+        <iframe id="preview-iframe" width="560" height="315" src="" frameborder="0" allowfullscreen></iframe>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📊 2. Excel 表格讀取</h2>
+      <input type="file" id="excel-input" accept=".xlsx, .xls" onchange="importExcel(event)">
+      <div id="table-container"></div>
+    </div>
+
+    <button onclick="saveDataToCloud()" style="font-size: 16px; width: 100%; padding: 12px; background-color: #007bff;">💾 儲存設定到雲端 (換電腦也不怕丟失)</button>
+  </div>
+
+  <script>
+    // ==========================================
+    // 請替換為你自己的設定值
+    // ==========================================
+    const LIFF_ID = "YOUR_LIFF_ID"; 
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // 初始化 Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    let currentUserId = null;
+    let currentExcelData = [];
+
+    // 開始倒數動畫並準備驗證
+    async function startFlow() {
+      try {
+        await liff.init({ liffId: LIFF_ID });
+
+        if (liff.isLoggedIn()) {
+          // 如果早已登入，直接載入頁面並隱藏倒數遮罩
+          document.getElementById("countdown-overlay").style.display = "none";
+          showMainApp();
+        } else {
+          // 未登入：開啟 3 秒倒數動畫
+          runCountdown(3, () => {
+            // 倒數結束，跳轉至 LINE SSO 登入
+            liff.login();
+          });
+        }
+      } catch (err) {
+        alert("LIFF 初始化失敗：" + err.message);
+      }
+    }
+
+    // 倒數計時動畫邏輯
+    function runCountdown(seconds, callback) {
+      let count = seconds;
+      const numElement = document.getElementById("countdown-num");
+      const progressElement = document.getElementById("progress-fill");
+
+      const timer = setInterval(() => {
+        count--;
+        numElement.innerText = count;
+        
+        // 更新進度條
+        const percentage = (count / seconds) * 100;
+        progressElement.style.width = percentage + "%";
+
+        if (count <= 0) {
+          clearInterval(timer);
+          callback(); // 時間到，執行跳轉
+        }
+      }, 1000);
+    }
+
+    // 載入主應用程式
+    async function showMainApp() {
+      const profile = await liff.getProfile();
+      currentUserId = profile.userId;
+
+      document.getElementById("user-name").innerText = profile.displayName;
+      document.getElementById("user-id").innerText = currentUserId;
+
+      // 自動讀取使用者過去存好的舊資料
+      await loadDataFromCloud(currentUserId);
+
+      // 顯示主要內容
+      document.getElementById("main-content").style.display = "block";
+    }
+
+    // 套用影片寬高與網址
+    function applyVideoSettings() {
+      const url = document.getElementById("video-url").value;
+      const w = document.getElementById("video-w").value;
+      const h = document.getElementById("video-h").value;
+
+      const iframe = document.getElementById("preview-iframe");
+      iframe.src = url;
+      iframe.width = w;
+      iframe.height = h;
+    }
+
+    // 解析 Excel 檔案
+    function importExcel(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        const data = new Uint8Array(evt.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheetName = workbook.SheetNames[0];
+        currentExcelData = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheetName]);
+        
+        renderTable(currentExcelData);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // 繪製 HTML 表格
+    function renderTable(data) {
+      const container = document.getElementById("table-container");
+      if (!data || data.length === 0) {
+        container.innerHTML = "<p>無表格資料</p>";
+        return;
+      }
+
+      let html = "<table><thead><tr>";
+      const headers = Object.keys(data[0]);
+      headers.forEach(h => html += `<th>${h}</th>`);
+      html += "</tr></thead><tbody>";
+
+      data.forEach(row => {
+        html += "<tr>";
+        headers.forEach(h => html += `<td>${row[h] !== undefined ? row[h] : ''}</td>`);
+        html += "</tr>";
+      });
+      html += "</tbody></table>";
+
+      container.innerHTML = html;
+    }
+
+    // 儲存資料到雲端 (Firebase)
+    async function saveDataToCloud() {
+      if (!currentUserId) {
+        alert("未取得帳號資訊！");
+        return;
+      }
+
+      const payload = {
+        videoUrl: document.getElementById("video-url").value,
+        videoWidth: document.getElementById("video-w").value,
+        videoHeight: document.getElementById("video-h").value,
+        excelData: currentExcelData,
+        updatedAt: new Date()
+      };
+
+      try {
+        await db.collection("userData").doc(currentUserId).set(payload);
+        alert("🎉 資料已成功儲存！下次登入會自動還原。");
+      } catch (err) {
+        alert("儲存失敗：" + err.message);
+      }
+    }
+
+    // 從雲端載入資料
+    async function loadDataFromCloud(userId) {
+      try {
+        const doc = await db.collection("userData").doc(userId).get();
+        if (doc.exists) {
+          const data = doc.data();
+          
+          // 還原影片
+          document.getElementById("video-url").value = data.videoUrl || "";
+          document.getElementById("video-w").value = data.videoWidth || 560;
+          document.getElementById("video-h").value = data.videoHeight || 315;
+          applyVideoSettings();
+
+          // 還原 Excel 表格
+          if (data.excelData) {
+            currentExcelData = data.excelData;
+            renderTable(currentExcelData);
+          }
+        }
+      } catch (err) {
+        console.error("雲端資料載入失敗：", err);
+      }
+    }
+
+    // 啟動流程
+    startFlow();
+  </script>
+</body>
+</html>
