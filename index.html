@@ -131,11 +131,12 @@
 
   <script>
     // ==========================================
-    // 已自動填入你的 Firebase 設定
-    // 請將 YOUR_LIFF_ID 換成你的 LINE LIFF ID
+    // 請將下方的 "請貼上你的LIFF_ID" 替換成 LINE 控制台取得的 LIFF ID
+    // 例如："2001234567-AbCdEfGh"
     // ==========================================
-    const LIFF_ID = "YOUR_LIFF_ID"; 
+    const LIFF_ID = "請貼上你的LIFF_ID"; 
     
+    // 已自動整合你的 Firebase 專案設定
     const firebaseConfig = {
       apiKey: "AIzaSyBVOPBbR2XF5AmYWFT7yFV7QNfOY8DyYbE",
       authDomain: "line-miniapp-3ae67.firebaseapp.com",
@@ -170,7 +171,7 @@
           });
         }
       } catch (err) {
-        alert("LIFF 初始化失敗：" + err.message);
+        alert("LIFF 初始化失敗，請檢查 LIFF ID 是否填寫正確：" + err.message);
       }
     }
 
